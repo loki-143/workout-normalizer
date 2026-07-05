@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Workout Data Normalizer — AiTrainingPlan Infrastructure</title>
+  <meta name="description" content="Validates and normalizes workout data from multiple sources before it reaches the AI coaching layer.">
+  <style>
+    :root {
+      --bg: #0a0a0a;
+      --surface: #141414;
+      --surface-2: #1a1a1a;
+      --border: #2a2a2a;
+      --text: #e5e5e5;
+      --text-muted: #888;
+      --accent: #16a34a;
+      --accent-dim: #16a34a33;
+      --danger: #dc2626;
+      --danger-dim: #dc262633;
+      --warning: #f59e0b;
+      --warning-dim: #f59e0b33;
+      --info: #3b82f6;
+      --info-dim: #3b82f633;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+    .container { max-width: 960px; margin: 0 auto; padding: 2rem 1.5rem; }
+    
+    /* Header */
+    .header { margin-bottom: 2rem; }
+    .header h1 { font-size: 1.5rem; font-weight: 600; margin-bottom: 0.5rem; }
+    .header p { color: var(--text-muted); font-size: 0.9rem; max-width: 600px; }
+    .badge {
+      display: inline-block;
+      padding: 0.25rem 0.5rem;
+      background: var(--accent-dim);
+      color: var(--accent);
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 500;
+      margin-bottom: 0.75rem;
+    }
+    
+    /* Stats Bar */
+    .stats-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1rem;
+      margin-bottom: 2rem;
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+      text-align: center;
+    }
+    .stat-value { font-size: 1.75rem; font-weight: 700; }
+    .stat-label { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.25rem; }
+    .stat-value.danger { color: var(--danger); }
+    .stat-value.warning { color: var(--warning); }
+    .stat-value.success { color: var(--accent); }
+    
+    /* Action Buttons */
+    .actions { display: flex; gap: 0.75rem; margin-bottom: 2rem; }
+    .btn {
+      padding: 0.6rem 1.2rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .btn:hover { background: var(--surface-2); border-color: var(--text-muted); }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 500;
+    }
+    .btn.primary:hover { background: #15803d; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    
+    /* Results Section */
+    .section { margin-bottom: 2rem; }
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1rem;
+    }
+    .section-title { font-size: 1rem; font-weight: 600; }
+    .count-badge {
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+      font-size: 0.75rem;
+    }
+    .count-badge.danger { background: var(--danger-dim); color: var(--danger); }
+    .count-badge.warning { background: var(--warning-dim); color: var(--warning); }
+    .count-badge.success { background: var(--accent-dim); color: var(--accent); }
+    
+    /* Data Table */
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+    }
+    .data-table th {
+      text-align: left;
+      padding: 0.75rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      font-weight: 500;
+      text-transform: uppercase;
+      font-size: 0.7rem;
+      letter-spacing: 0.05em;
+    }
+    .data-table td {
+      padding: 0.75rem;
+      border: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .data-table tr.issue { background: var(--danger-dim); }
+    .data-table tr.warning { background: var(--warning-dim); }
+    .data-table tr.ok { }
+    
+    /* Issue Tags */
+    .tag {
+      display: inline-block;
+      padding: 0.15rem 0.4rem;
+      border-radius: 3px;
+      font-size: 0.7rem;
+      font-weight: 500;
+      margin: 0.1rem;
+    }
+    .tag.duplicate { background: var(--danger-dim); color: var(--danger); }
+    .tag.timezone { background: var(--warning-dim); color: var(--warning); }
+    .tag.missing { background: var(--info-dim); color: var(--info); }
+    .tag.zone { background: var(--danger-dim); color: var(--danger); }
+    .tag.unit { background: var(--warning-dim); color: var(--warning); }
+    
+    /* Comparison View */
+    .comparison {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+    }
+    .comparison-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+    }
+    .comparison-panel h3 {
+      font-size: 0.85rem;
+      margin-bottom: 0.75rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .comparison-panel pre {
+      background: var(--bg);
+      padding: 0.75rem;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    
+    /* Explanation Cards */
+    .explanation {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+      margin-bottom: 1rem;
+    }
+    .explanation h4 {
+      font-size: 0.85rem;
+      margin-bottom: 0.5rem;
+      color: var(--accent);
+    }
+    .explanation p {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+    
+    /* Pipeline Visualization */
+    .pipeline {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 2rem;
+      overflow-x: auto;
+    }
+    .pipeline-step {
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      white-space: nowrap;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+    .pipeline-step.active {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .pipeline-arrow { color: var(--text-muted); }
+    
+    /* Footer */
+    .footer {
+      margin-top: 3rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 0.75rem;
+    }
+    .footer a { color: var(--accent); text-decoration: none; }
+    
+    /* Responsive */
+    @media (max-width: 640px) {
+      .stats-bar { grid-template-columns: repeat(2, 1fr); }
+      .comparison { grid-template-columns: 1fr; }
+      .pipeline { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="badge">INFRASTRUCTURE TOOL</div>
+      <h1>Workout Data Normalizer</h1>
+      <p>Catches silent data quality issues before they reach the AI coaching layer. Duplicate detection, timezone validation, zone consistency, and more.</p>
+    </div>
+
+    <!-- Pipeline Visualization -->
+    <div class="pipeline">
+      <div class="pipeline-step">Strava API</div>
+      <span class="pipeline-arrow">→</span>
+      <div class="pipeline-step">Garmin API</div>
+      <span class="pipeline-arrow">→</span>
+      <div class="pipeline-step">Apple Health</div>
+      <span class="pipeline-arrow">→</span>
+      <div class="pipeline-step active">⚡ Normalizer</div>
+      <span class="pipeline-arrow">→</span>
+      <div class="pipeline-step">AI Prompt</div>
+      <span class="pipeline-arrow">→</span>
+      <div class="pipeline-step">Consensus Engine</div>
+      <span class="pipeline-arrow">→</span>
+      <div class="pipeline-step">Training Plan</div>
+    </div>
+
+    <!-- Stats -->
+    <div class="stats-bar">
+      <div class="stat-card">
+        <div class="stat-value" id="total-workouts">0</div>
+        <div class="stat-label">Total Workouts</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value danger" id="duplicate-count">0</div>
+        <div class="stat-label">Duplicates</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value warning" id="issue-count">0</div>
+        <div class="stat-label">Issues</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value success" id="clean-count">0</div>
+        <div class="stat-label">Clean</div>
+      </div>
+    </div>
+
+    <!-- Actions -->
+    <div class="actions">
+      <button class="btn primary" onclick="runValidation()">Run Validation</button>
+      <button class="btn" onclick="resetData()">Reset</button>
+      <button class="btn" onclick="addCustomWorkout()">+ Add Workout</button>
+    </div>
+
+    <!-- Issues List -->
+    <div class="section" id="issues-section" style="display: none;">
+      <div class="section-header">
+        <div class="section-title">Issues Detected</div>
+        <div class="count-badge danger" id="issues-badge">0 issues</div>
+      </div>
+      <div id="issues-list"></div>
+    </div>
+
+    <!-- Duplicates -->
+    <div class="section" id="duplicates-section" style="display: none;">
+      <div class="section-header">
+        <div class="section-title">Duplicate Workouts</div>
+        <div class="count-badge warning" id="duplicates-badge">0 pairs</div>
+      </div>
+      <div id="duplicates-list"></div>
+    </div>
+
+    <!-- Comparison View -->
+    <div class="section" id="comparison-section" style="display: none;">
+      <div class="section-header">
+        <div class="section-title">Before / After Normalization</div>
+      </div>
+      <div class="comparison">
+        <div class="comparison-panel">
+          <h3>⚠️ Before (Raw Data)</h3>
+          <pre id="before-data"></pre>
+        </div>
+        <div class="comparison-panel">
+          <h3>✅ After (Normalized)</h3>
+          <pre id="after-data"></pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- Training Load Impact -->
+    <div class="section" id="load-impact-section" style="display: none;">
+      <div class="section-header">
+        <div class="section-title">Training Load Impact</div>
+      </div>
+      <div class="explanation">
+        <h4>Why This Matters</h4>
+        <p id="load-impact-text"></p>
+      </div>
+    </div>
+
+    <!-- Explanation -->
+    <div class="section">
+      <div class="explanation">
+        <h4>Why This Exists</h4>
+        <p>AiTrainingPlan calculates CTL (Chronic Training Load), ATL (Acute Training Load), TSB (Training Stress Balance), and ACWR (Acute:Chronic Workload Ratio) from your workout data. If that data has duplicates, wrong zones, or missing fields, every calculation is wrong — and the AI gives you bad coaching advice.</p>
+      </div>
+      <div class="explanation">
+        <h4>The Duplicate Problem</h4>
+        <p>When you log a 10km run on both Strava and Garmin, the system sees two workouts. Your training load doubles. The ACWR spikes. You get a false overtraining alert. The AI tells you to rest when you should be training. This tool catches that before it happens.</p>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+      <p>Built for <a href="https://aitrainingplan.app" target="_blank">AiTrainingPlan</a> assessment — demonstrating understanding of the data pipeline that makes AI coaching work.</p>
+    </div>
+  </div>
+
+  <script>
+    // Sample workout data mimicking real API responses
+    let workouts = [
+      // Duplicate: same run logged from Strava and Garmin
+      {
+        id: 'strava_001',
+        source: 'strava',
+        type: 'run',
+        date: '2026-06-28T07:30:00+01:00',
+        duration_min: 45,
+        distance_km: 8.2,
+        avg_hr: 145,
+        max_hr: 172,
+        rpe: 6,
+        zones: { z1: 5, z2: 20, z3: 12, z4: 8, z5: 0 }
+      },
+      {
+        id: 'garmin_001',
+        source: 'garmin',
+        type: 'run',
+        date: '2026-06-28T07:30:00-05:00', // Same time, different timezone notation
+        duration_min: 46, // Slightly different (rounding)
+        distance_km: 8.15,
+        avg_hr: 144,
+        max_hr: 172,
+        rpe: 6,
+        zones: { z1: 5, z2: 21, z3: 12, z4: 8, z5: 0 }
+      },
+      // Good workout
+      {
+        id: 'strava_002',
+        source: 'strava',
+        type: 'bike',
+        date: '2026-06-29T09:00:00+01:00',
+        duration_min: 90,
+        distance_km: 35.4,
+        avg_hr: 138,
+        max_hr: 165,
+        rpe: 7,
+        zones: { z1: 10, z2: 40, z3: 25, z4: 15, z5: 0 }
+      },
+      // Missing fields
+      {
+        id: 'apple_001',
+        source: 'apple_health',
+        type: 'run',
+        date: '2026-06-30',
+        duration_min: 30,
+        distance_km: null,
+        avg_hr: null,
+        max_hr: null,
+        rpe: null,
+        zones: null
+      },
+      // Wrong zone mapping (running zones on a bike workout)
+      {
+        id: 'strava_003',
+        source: 'strava',
+        type: 'bike',
+        date: '2026-07-01T08:00:00+01:00',
+        duration_min: 120,
+        distance_km: 52.0,
+        avg_hr: 142,
+        max_hr: 175,
+        rpe: 8,
+        zones: { z1: 8, z2: 30, z3: 40, z4: 30, z5: 12 } // Sum > duration_min, looks like running zones
+      },
+      // Unit issue: distance in miles
+      {
+        id: 'garmin_002',
+        source: 'garmin',
+        type: 'run',
+        date: '2026-07-02T06:00:00+01:00',
+        duration_min: 60,
+        distance_km: 37.3, // This is miles, not km (60min run = ~10km, not 37km)
+        avg_hr: 150,
+        max_hr: 178,
+        rpe: 7,
+        zones: { z1: 10, z2: 25, z3: 15, z4: 10, z5: 0 }
+      },
+      // Duplicate: Zwift and Strava
+      {
+        id: 'zwift_001',
+        source: 'zwift',
+        type: 'bike',
+        date: '2026-07-03T17:00:00+01:00',
+        duration_min: 45,
+        distance_km: 22.5,
+        avg_hr: 155,
+        max_hr: 180,
+        rpe: 8,
+        zones: { z1: 5, z2: 15, z3: 15, z4: 10, z5: 0 }
+      },
+      {
+        id: 'strava_004',
+        source: 'strava',
+        type: 'bike',
+        date: '2026-07-03T17:02:00+01:00',
+        duration_min: 44,
+        distance_km: 22.3,
+        avg_hr: 154,
+        max_hr: 180,
+        rpe: 8,
+        zones: { z1: 5, z2: 15, z3: 15, z4: 10, z5: 0 }
+      },
+      // Good workout
+      {
+        id: 'strava_005',
+        source: 'strava',
+        type: 'run',
+        date: '2026-07-04T07:00:00+01:00',
+        duration_min: 25,
+        distance_km: 4.8,
+        avg_hr: 125,
+        max_hr: 145,
+        rpe: 4,
+        zones: { z1: 10, z2: 12, z3: 3, z4: 0, z5: 0 }
+      }
+    ];
+
+    let issues = [];
+    let duplicates = [];
+
+    function runValidation() {
+      issues = [];
+      duplicates = [];
+      
+      // Check for duplicates
+      findDuplicates();
+      
+      // Check for issues
+      workouts.forEach(w => {
+        // Missing fields
+        if (!w.duration_min || w.duration_min <= 0) {
+          issues.push({ workout: w, type: 'missing', message: 'Missing duration' });
+        }
+        if (w.distance_km === null || w.distance_km === undefined) {
+          issues.push({ workout: w, type: 'missing', message: 'Missing distance' });
+        }
+        if (w.avg_hr === null || w.avg_hr === undefined) {
+          issues.push({ workout: w, type: 'missing', message: 'Missing heart rate data' });
+        }
+        if (w.rpe === null || w.rpe === undefined) {
+          issues.push({ workout: w, type: 'missing', message: 'Missing RPE (Rate of Perceived Exertion)' });
+        }
+        
+        // Unit validation: impossibly high distance for duration
+        if (w.distance_km && w.duration_min) {
+          const speed_kmh = (w.distance_km / w.duration_min) * 60;
+          if (w.type === 'run' && speed_kmh > 22) {
+            issues.push({ workout: w, type: 'unit', message: `Suspicious speed: ${speed_kmh.toFixed(1)} km/h — likely distance recorded in miles (${(w.distance_km * 1.60934).toFixed(1)} km)` });
+          }
+          if (w.type === 'bike' && speed_kmh > 60) {
+            issues.push({ workout: w, type: 'unit', message: `Suspicious speed: ${speed_kmh.toFixed(1)} km/h — likely distance recorded in miles` });
+          }
+        }
+        
+        // Zone validation
+        if (w.zones) {
+          const zoneSum = Object.values(w.zones).reduce((a, b) => a + b, 0);
+          if (w.duration_min && Math.abs(zoneSum - w.duration_min) > 5) {
+            issues.push({ workout: w, type: 'zone', message: `Zone sum (${zoneSum}min) doesn't match duration (${w.duration_min}min)` });
+          }
+          
+          // Bike should have less time in z4/z5 than running
+          if (w.type === 'bike' && w.zones.z4 + w.zones.z5 > w.duration_min * 0.4) {
+            issues.push({ workout: w, type: 'zone', message: 'High intensity zones unusual for bike workout — possible zone mapping error' });
+          }
+        }
+        
+        // Timezone inconsistency (check if date string has timezone info)
+        if (w.date && !w.date.includes('+') && !w.date.includes('-') && w.date.includes('T')) {
+          issues.push({ workout: w, type: 'timezone', message: 'Missing timezone information — workout time is ambiguous' });
+        }
+      });
+      
+      updateUI();
+    }
+
+    function findDuplicates() {
+      for (let i = 0; i < workouts.length; i++) {
+        for (let j = i + 1; j < workouts.length; j++) {
+          const a = workouts[i];
+          const b = workouts[j];
+          
+          // Same type, same day, similar duration, similar distance
+          if (a.type === b.type) {
+            const dateA = new Date(a.date);
+            const dateB = new Date(b.date);
+            const dayDiff = Math.abs(dateA - dateB) / (1000 * 60 * 60);
+            
+            if (dayDiff < 24) { // Same day
+              const durDiff = Math.abs((a.duration_min || 0) - (b.duration_min || 0));
+              const distDiff = Math.abs((a.distance_km || 0) - (b.distance_km || 0));
+              
+              if (durDiff <= 5 && distDiff <= 1) {
+                duplicates.push({ a, b, confidence: durDiff <= 2 && distDiff <= 0.5 ? 'high' : 'medium' });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    function normalizeWorkout(w) {
+      const normalized = { ...w };
+      
+      // Fix unit issues (convert miles to km if detected)
+      if (w.distance_km && w.duration_min) {
+        const speed_kmh = (w.distance_km / w.duration_min) * 60;
+        if (w.type === 'run' && speed_kmh > 22) {
+          normalized.distance_km = w.distance_km * 1.60934; // miles to km
+          normalized._fixed = 'Converted distance from miles to km';
+        }
+      }
+      
+      // Fill missing RPE with estimated value based on HR
+      if (w.rpe === null && w.avg_hr) {
+        if (w.avg_hr < 130) normalized.rpe = 3;
+        else if (w.avg_hr < 145) normalized.rpe = 5;
+        else if (w.avg_hr < 160) normalized.rpe = 7;
+        else normalized.rpe = 9;
+        normalized._fixed = normalized._fixed ? normalized._fixed + '; Estimated RPE from heart rate' : 'Estimated RPE from heart rate';
+      }
+      
+      return normalized;
+    }
+
+    function updateUI() {
+      // Update stats
+      document.getElementById('total-workouts').textContent = workouts.length;
+      document.getElementById('duplicate-count').textContent = duplicates.length;
+      document.getElementById('issue-count').textContent = issues.length;
+      document.getElementById('clean-count').textContent = workouts.length - duplicates.length - new Set(issues.map(i => i.workout.id)).size;
+      
+      // Show/hide sections
+      const issuesSection = document.getElementById('issues-section');
+      const duplicatesSection = document.getElementById('duplicates-section');
+      const comparisonSection = document.getElementById('comparison-section');
+      const loadImpactSection = document.getElementById('load-impact-section');
+      
+      if (issues.length > 0) {
+        issuesSection.style.display = 'block';
+        document.getElementById('issues-badge').textContent = `${issues.length} issues`;
+        renderIssues();
+      } else {
+        issuesSection.style.display = 'none';
+      }
+      
+      if (duplicates.length > 0) {
+        duplicatesSection.style.display = 'block';
+        document.getElementById('duplicates-badge').textContent = `${duplicates.length} pairs`;
+        renderDuplicates();
+      } else {
+        duplicatesSection.style.display = 'none';
+      }
+      
+      if (issues.length > 0 || duplicates.length > 0) {
+        comparisonSection.style.display = 'block';
+        loadImpactSection.style.display = 'block';
+        renderComparison();
+        renderLoadImpact();
+      } else {
+        comparisonSection.style.display = 'none';
+        loadImpactSection.style.display = 'none';
+      }
+    }
+
+    function renderIssues() {
+      const container = document.getElementById('issues-list');
+      container.innerHTML = issues.map(issue => `
+        <div class="explanation" style="margin-bottom: 0.5rem;">
+          <h4>
+            <span class="tag ${issue.type}">${issue.type.toUpperCase()}</span>
+            ${issue.workout.source} — ${issue.workout.type} on ${formatDate(issue.workout.date)}
+          </h4>
+          <p>${issue.message}</p>
+        </div>
+      `).join('');
+    }
+
+    function renderDuplicates() {
+      const container = document.getElementById('duplicates-list');
+      container.innerHTML = duplicates.map(dup => `
+        <div class="explanation" style="margin-bottom: 0.5rem;">
+          <h4>
+            <span class="tag duplicate">DUPLICATE</span>
+            <span class="tag" style="background: var(--info-dim); color: var(--info);">${dup.confidence} confidence</span>
+          </h4>
+          <p>
+            <strong>${dup.a.source}</strong>: ${dup.a.duration_min}min, ${dup.a.distance_km}km<br>
+            <strong>${dup.b.source}</strong>: ${dup.b.duration_min}min, ${dup.b.distance_km}km<br>
+            <em>Impact: Training load doubles if both are counted</em>
+          </p>
+        </div>
+      `).join('');
+    }
+
+    function renderComparison() {
+      const before = workouts.map(w => ({
+        id: w.id,
+        source: w.source,
+        type: w.type,
+        date: w.date,
+        duration_min: w.duration_min,
+        distance_km: w.distance_km,
+        avg_hr: w.avg_hr,
+        rpe: w.rpe,
+        zones: w.zones
+      }));
+      
+      const after = workouts.map(normalizeWorkout).filter((w, i) => {
+        // Remove duplicates (keep first occurrence)
+        return !duplicates.some(d => d.b.id === w.id);
+      });
+      
+      document.getElementById('before-data').textContent = JSON.stringify(before, null, 2);
+      document.getElementById('after-data').textContent = JSON.stringify(after, null, 2);
+    }
+
+    function renderLoadImpact() {
+      const duplicateLoad = duplicates.reduce((sum, d) => {
+        return sum + (d.a.duration_min * (d.a.rpe || 5));
+      }, 0);
+      
+      const text = `
+        Without normalization:
+        • ${duplicates.length} duplicate workout(s) would add ${duplicateLoad} extra TSS (Training Stress Score)
+        • This would inflate your Chronic Training Load (CTL) by ~${(duplicateLoad / 7).toFixed(0)} points
+        • Your Acute:Chronic Workload Ratio (ACWR) could spike above 1.5, triggering false overtraining alerts
+        • The AI would tell you to rest when you should be training
+        
+        After normalization:
+        • Duplicates removed, training load is accurate
+        • ACWR stays within safe bounds
+        • AI coaching advice is based on real training data
+      `;
+      document.getElementById('load-impact-text').textContent = text;
+    }
+
+    function formatDate(dateStr) {
+      try {
+        const d = new Date(dateStr);
+        return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+      } catch {
+        return dateStr;
+      }
+    }
+
+    function resetData() {
+      issues = [];
+      duplicates = [];
+      document.getElementById('issues-section').style.display = 'none';
+      document.getElementById('duplicates-section').style.display = 'none';
+      document.getElementById('comparison-section').style.display = 'none';
+      document.getElementById('load-impact-section').style.display = 'none';
+      document.getElementById('total-workouts').textContent = workouts.length;
+      document.getElementById('duplicate-count').textContent = '0';
+      document.getElementById('issue-count').textContent = '0';
+      document.getElementById('clean-count').textContent = workouts.length;
+    }
+
+    function addCustomWorkout() {
+      const type = prompt('Workout type (run/bike/swim):', 'run');
+      if (!type) return;
+      
+      const duration = prompt('Duration (minutes):', '30');
+      if (!duration) return;
+      
+      const distance = prompt('Distance (km):', '5');
+      if (!distance) return;
+      
+      workouts.push({
+        id: `custom_${Date.now()}`,
+        source: 'manual',
+        type: type,
+        date: new Date().toISOString(),
+        duration_min: parseInt(duration),
+        distance_km: parseFloat(distance),
+        avg_hr: 140,
+        max_hr: 165,
+        rpe: 5,
+        zones: { z1: 5, z2: 15, z3: 10, z4: 0, z5: 0 }
+      });
+      
+      document.getElementById('total-workouts').textContent = workouts.length;
+    }
+
+    // Initialize
+    document.getElementById('total-workouts').textContent = workouts.length;
+  </script>
+</body>
+</html>
